@@ -1,0 +1,647 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{subfigure}
+\usepackage{lineno,hyperref}
+\usepackage{makecell}
+\usepackage{algorithm}
+\usepackage{algorithmic}
+\usepackage{tabularx} 
+\usepackage{booktabs} 
+\usepackage{adjustbox}
+\usepackage{tabularx}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{amsmath}
+\usepackage{multirow}
+\usepackage{pdfpages}
+\usepackage{graphicx}
+\usepackage{bbding}
+\usepackage{tikz}
+\usepackage{cite}
+\usepackage{mdframed}
+\usepackage[table]{xcolor}
+\usepackage{soul,color}
+\definecolor{mycolor}{HTML}{FFB6C1} 
+\sethlcolor{mycolor} 
+\usepackage{array}
+\usepackage{subcaption}
+\usepackage{amssymb}
+\usepackage{wasysym} 
+\usepackage{pifont}
+
+\bibliographystyle{IEEEtran}
+
+\renewcommand{\algorithmicrequire}{\textbf{Input:}}
+\renewcommand{\algorithmicensure}{\textbf{Output:}}
+
+\newcommand*\emptycirc[1][1ex]{\tikz\draw(0,0)circle(#1);}
+\newcommand*\halfcirc[1][1ex]{
+	\begin{tikzpicture}
+		\draw[fill](0,0)--(90:#1)arc(90:270:#1)-- cycle ;\draw(0,0)circle(#1);
+\end{tikzpicture}}\newcommand*\fullcirc[1][1ex]{\tikz\fill(0,0)circle(#1);}
+
+\AtBeginDocument{%
+  \providecommand\BibTeX{{%
+    \normalfont B\kern-0.5em{\scshape i\kern-0.25em b}\kern-0.8em\TeX}}}
+
+
+\begin{document}
+
+\title{GeminiSketch: An Accurate and Efficient Sketch for Summarizing Temporal Graph Streams with Rolling-out Elimination\thanks{Corresponding author: Zheng Yan (zyan@xidian.edu.cn)}}
+
+\author{
+	\IEEEauthorblockN{
+		Xuyang Jing\IEEEauthorrefmark{2}, 
+            Chenhao Zhang\IEEEauthorrefmark{2},
+            Zheng Yan\IEEEauthorrefmark{2},
+		Qingze Jiang\IEEEauthorrefmark{2}, 
+            Witold Pedrycz\IEEEauthorrefmark{3},
+            Mingjun Wang\IEEEauthorrefmark{2}, 
+        and
+        Cong Wang\IEEEauthorrefmark{4}
+	\IEEEauthorblockA{\IEEEauthorrefmark{2}\textit{School of Cyber Engineering, Xidian University, Xi'an, China}}
+	\IEEEauthorblockA{\IEEEauthorrefmark{3}\textit{Department of Electrical and Computer Engineering, University of Alberta, Edmonton, Canada}}
+	\IEEEauthorblockA{\IEEEauthorrefmark{4}\textit{Northwestern Polytechnical University, Xi'an, China }}
+    }
+}
+
+
+\maketitle
+
+
+\begin{abstract}
+
+A temporal graph stream represents a graph stream with dynamic behaviors, where the edges connecting vertices change over time. It can model a wide range of network behaviors, e.g., describing changes of subscribers in a social network, monitoring call duration within a mobile network. Analyzing the temporal graph streams needs to timely eliminate expired edges as time goes on. However, existing graph stream summarization methods inadequately handle this temporal characteristic, causing problems in query accuracy and efficiency. In this paper, we propose GeminiSketch, a novel accurate and efficient sketch to summarize temporal graph streams with \textit{Rolling-out} elimination. GeminiSketch adopts a dual-matrix design to separately record graph edges based on temporal information and vertex relationship, thereby reducing the summarization error and facilitating the management of graph edges. For temporal graph queries, it can quickly access the graph information from the corresponding matrix, which addresses the efficiency problem. Furthermore, GeminiSketch employs a new \textit{Rolling-out} elimination strategy to efficiently and accurately eliminate expired edges from a large number of edges in a directional way instead of a full traversal, solving the accuracy problem caused by expired edges that are not removed in time. Experimental results demonstrate that GeminiSketch significantly outperforms prior work by supporting various types of temporal graph queries, achieving smaller errors and higher process speed under same experiment settings. The source code of GeminiSketch is available on GitHub.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Temporal graph streams, graph summarization, graph sketch
+\end{IEEEkeywords}
+
+
+\section{Introduction}
+
+A temporal graph stream refers to an unbounded sequence of data items that represent graph edges with exact temporal information. The temporal information takes the form of a time point or a time interval, denoting the existence or active time of edges. The data items can be summarized to form dynamic graph structures, where graph changes are modeled as edges continuously appear and disappear \cite{theodorakis2024aion, wang2023temporal, brito2022review, qiu2023wind, wu2016reachability}. Analyzing temporal graph streams can timely capture the relationship changes of vertices, which plays an important role in many network scenarios, e.g., social relationship mining where the edges can denote the activity that one user follows other users at a particular time \cite{matsunobu2020myrocks, zhang2021group}, network monitoring where the edges can represent communications between hosts during a time interval \cite{bhatia2023sketch, simeonovski2017controls}, and financial transaction monitoring where the edges can be a time point \cite{jiang2022spade, huang2022dgraph}. 
+
+At present, two solutions are widely applied to analyze temporal graph streams. The first is the log-based method, where a log structure is used to record the change events of the edges (activation or deactivation) at different time points or time intervals \cite{bui2003computing, caro2015data, brisaboa2018using, caro2016compressed, steinbauer2016dynamograph}. For answering temporal queries, active edges are selected from the log structure to construct the graph. However, this method requires sufficient memory and has a low query speed since the time complexity of traversing edges is linear with the number of change events. The second is the snapshot-based method, where the states of the temporal graph at different time points or time intervals are represented as a time-ordered sequence of snapshots \cite{romero2012smo, zang2023hyperbit, massri2022clock}. Each snapshot is a representation of the graph built by the active edges. Graph queries can be executed on a single snapshot or sequentially across several snapshots. However, this method needs to build the complete graph structure at each time point/interval, even if there are few edge changes between two consecutive snapshots. In summary, the above two methods suffer from the problems of excessive storage consumption and inefficient graph queries, which have not been addressed well so far. 
+
+Practically, we face a number of challenges in solving the above problems. The first is that it is difficult to analyze temporal graph streams in a memory-efficient and one-pass manner. The data volumes of the temporal graph streams created by real-world applications are tremendously large. For example, 800 million WeChat users generate over 1 billion daily commercial transactions \cite{wechat}. Hence, analyzing temporal graph streams should require sublinear memory costs and satisfy the one-pass requirement of large-volume data analysis. Nowadays, graph stream summarization leverages hash functions to downscale graphs and stores graph within a compressed matrix, which requires less storage space and enables efficient graph queries than original graph representations \cite{liu2018graph, shabani2024comprehensive, besta2018survey}. There are many efforts in summarizing graph streams \cite{zhao2011gsketch, tang2016graph, hassan2018sbg, ko2020incremental, zhu2020top, chen2022scube, gou2022graph, jiang2023auxo, slidingitem, chen2022horae, ali2024ssag, HourglassSketch, higgs}. However, summarization techniques for temporal graph streams have not been well studied so far, primarily due to the challenges of query efficiency and accuracy brought by the temporal characteristic. 
+
+
+The second challenge is that it is not easy to achieve fast edge traversal to improve the efficiency of various types of temporal graph queries. Rapidly querying temporal graphs poses a challenge as it entails scouring eligible edges from a large number of edges in accordance with the query time. Taking network traffic monitoring as an illustrative example. When answering a query about the number of distinct connections that occur in a time interval, analysts have to traverse multiple snapshots or wade through copious amounts of edge change logs, which are time consuming especially when the query time interval is large. Since edge queries form the bedrock for graph queries, accelerating the speed of edge traversal is necessary to improve other temporal graph queries (e.g., subgraph query). Hence, exploring novel data structures that can improve traversal efficiency from time dimension becomes imperative to break through this bottleneck. 
+
+The third challenge is that it is hard to distinguish expired edges outside the window without a full scan of the counting structure. In temporal graphs, the importance of edges decays over time. The newly arrived edges are more significant than the expired ones since they reflect current graph structure and further change trends \cite{theodorakis2024aion, wang2023temporal, brito2022review}. For example, in a recommendation system, people may buy a lot of beer during holidays. However, when the holidays are over, we need to recommend work supplies rather than beer. The system should adjust the recommendation algorithms on time by eliminating expired edges in the shopping graph and paying much attention to new ones according to temporal information. We can consider expired edges with some regularity as periodic items and prepare some memory in advance before the next period. To eliminate expired edges, a straightforward method is to perform a full scan of the counting structure and remove expired edges one by one over time. However, this method is time consuming. Hence, it is difficult to efficiently distinguish expired edges from tremendous edges without full scan guidance. 
+
+In this paper, we propose GeminiSketch, a novel sketch designed to address the aforementioned challenges in summarizing temporal graph streams. First, compared to existing graph summarization methods that compress graph streams into a single matrix, GeminiSketch uses a dual-matrix design to separately store graph edges based on their arrival time and vertex relationship. For answering temporal graph queries, GeminiSketch can quickly locate the corresponding matrix based on the query time and directly access the graph information, which solves the first challenge above. Secondly, to preserve the vertices that have hash collisions while ensuring memory efficient storage, GeminiSketch employs chain hashing to find vacant locations on the matrix to store temporal edges. The number of hash calculations serves as an indicator for assessing the degree of matrix congestion, thereby aiding matrix switchover to reduce hash collisions and improve query efficiency. Consequently, the second challenge has been addressed. Finally, GeminiSketch constructs a virtual bucket queue based on the access time of the buckets. The earlier the bucket is accessed, the farther ahead it is in the queue. In this way, the arrival orders of all edges are implicitly recorded in the virtual bucket queue. As time goes on, expired edges can be accurately and easily identified by \textit{Rolling-out} strategy, which is a new elimination method proposed in this paper. This strategy enables the rapid elimination of expired edges, contributing to the effectiveness of GeminiSketch in managing temporal graph streams and resolving the third challenge. 
+
+
+To the best of our knowledge, this is the first work to design a new summarization method for temporal graph streams. The main contributions of this paper can be summarized as follows:
+
+• We propose GeminiSketch, a new data structure, to overcome the problems of accuracy and efficiency in summarizing temporal graph streams. It can support fast temporal graph queries, memory-efficient storage, and accurate expired edge elimination.
+
+• We theoretically analyze the performance of GeminiSketch with regard to time and space complexity, and query accuracy.
+
+• We conduct a series of experimental tests to demonstrate the performance of GeminiSketch with regard to the accuracy and efficiency of various temporal queries. The results show that GeminiSketch outperforms the state-of-the-art methods.
+
+The remainder of this paper is organized as follows. Section 2 gives a review of related work. Section 3 provides problem definition. Section 4 describes the details of GeminiSketch. The mathematical analysis is provided in Section 5, followed by performance evaluations in Section 6. Finally, conclusions are drawn in the last section.
+
+\section{Related work}
+
+In this section, we review related work and discuss their limitations.
+
+\subsection{Temporal Graph Representation}
+
+The temporal characteristic of temporal graphs poses challenges for traditional graph representation methods because it requires to modify the graph structure driven by time evolving. There are two customized representation methods for temporal graphs: i) log-based: EdgeLog \cite{bui2003computing} can be regarded as a fundamental structure to represent temporal graphs. It stores additional time information for each edge in the adjacency list. Similarly, EveLog \cite{caro2015data} stores change events of edges based on the adjacency list. CAS \cite{caro2015data}, TGCSA \cite{brisaboa2018using}, and ${ck}^d$-tree \cite{caro2016compressed} are compression versions of Evelog. DynamoGraph \cite{steinbauer2016dynamograph} is a distributed management system for temporal graphs that stores explicit connection information of vertices; ii) snapshot-based: Smo-index \cite{romero2012smo} is an indexing structure designed to facilitate answering temporal queries based on storing many snapshots and a log of translations between consecutive snapshots. To avoid full log scanning when answering temporal queries, HyperBit \cite{zang2023hyperbit} builds some snapshots together with edge change logs to speed up the traversal. Clock-G \cite{massri2022clock} is a temporal graph management system that only records the difference between two successive snapshots. Although extensive research has been conducted on temporal graphs \cite{theodorakis2024aion, wang2023temporal, brito2022review, wu2016reachability, miao2015immortalgraph, ma2017fast}, most existing methods do not address the problems of high memory consumption and slow query speed when encountering temporal graph streams. However, GeminiSketch offers new solutions to these problems.  
+
+\begin{table*}[t]
+	\centering
+	\caption{Comparisons of GeminiSketch with other sketches}
+	\begin{tabular}{ccccccc}%
+		\toprule
+		\textbf{Method}& \textbf{Structure}& \textbf{ITI} &\textbf{Sliding Update} & \textbf{Insertion Cost} & \textbf{Space Cost} &\textbf{EC}  \\
+		\midrule
+		TCM \cite{tang2016graph}  & multiple matrices & \Circle  & \Circle & $O(1)$ & $O(|E_s|)$ & $O(|E_s|)$  \\
+            SBG \cite{hassan2018sbg}  & multiple matrices & \Circle  & \Circle & $O(1)$ & $O(|E_s|)$ & $O(|E_s|)$   \\
+            GSS \cite{gou2022graph}  &  one matrix and an adjacency list & \Circle &  \Circle & $O(1)$ & $O(|E_s|)$ & $O(|E_s|)$ \\
+            Auxo \cite{jiang2023auxo}  & tree-structured multiple matrices & \Circle  & \Circle & $O(\log |E_s|)$ & $O(|E_s|\log |E_s|)$ & $O(|E_s|)$   \\
+            ITeM \cite{slidingitem}  & one matrix with index tree & \LEFTcircle  & \CIRCLE & $O(1)$ & $O(W_s|E_s|)$ & $O(|E_s|)$  \\
+            PGSS \cite{pgss}  & one matrix with hierarchical array  & \CIRCLE  & \Circle & $O(\log |T_r|)$ & $O(|E_s| \log |T_r|)$ & $O(|E_s|)$  \\
+            Horae \cite{chen2022horae}  & tree-structured multiple matrices & \CIRCLE  & \Circle &  $O(\log |T_r|)$ & $O(|E_s| \log |T_r|)$ & $O(|E_s| \log |T_r|)$   \\
+            HIGGS \cite{higgs}  & tree-structured multiple matrices & \CIRCLE  & \LEFTcircle & $O( \log n_l)$ &  $O(|E_s| \log n_l)$ & $O(n_l|E_s|)$  \\
+		GeminiSketch  & two matrices  & \CIRCLE  & \CIRCLE & $O(1)$ & $O(|E_s|)$ & $O(1)$   \\
+		\midrule
+		\multicolumn{7}{l}{\CIRCLE: supported; \LEFTcircle: partially supported; \Circle: not supported; ITI: Incorporating temporal information; EC: Expired edge elimination cost.} \\
+            \multicolumn{7}{l}{$E_s$: the number of edges in graph sketch; $T_r$: the length of the temporal range; $n_l$: the number of lead nodes; $W_s$: the number of windows.} \\
+		\bottomrule
+	\end{tabular}
+	\label{table1}
+\end{table*}
+
+
+\subsection{Graph Stream Summarization}
+
+In order to reduce the scale of graph streams, the main idea of graph stream summarization is to use hash functions to compress vertices and aggregate the corresponding edges into one matrix, which can provide approximate graph queries. There are many efforts in designing new data structures for graph streams. They mainly differ in how to find an appropriate bucket for edges that have hash collisions and in how to accelerate the speed of graph queries. TCM \cite{tang2016graph} builds multiple matrices to independently store compressed vertices and edges. The query results are usually the minimum values among these matrices. Based on TCM, SBG \cite{hassan2018sbg} automatically balances the load of the multiple matrices according to the relative frequency of the edge labels. However, the main drawback of these two methods is high hash collisions. GSS \cite{gou2022graph} uses square hashing and fingerprints to avoid hash conflicts. It combines a compressed matrix and an adjacency list to store graph edges. Auxo \cite{jiang2023auxo} is a scalable structure by using a prefix embedded tree to accelerate update and query speed. Each node in the tree, which is a compressed matrix used to record edges, is dynamically generated based on the insertion status. However, they face an efficiency problem when dealing with temporal information.   
+
+Some methods have incorporated temporal information into the structure design. ITeM \cite{slidingitem} equips each bucket in the compressed matrix with a fingerprint suffix index tree to improve graph queries when a hash collision occurs. It is a snapshot-based method that stores graph edges for each window independently and constructs a chain structure based on the start time of the window. As the window moves, the oldest ITeM will be deleted. PGSS \cite{pgss} builds a hierarchical array to record edges with different time granularity in each bucket of GSS. Horae \cite{chen2022horae} is a multilayer structure constructed with different time prefix sizes. Each layer runs a GSS to record the graph edges under a specific time granularity. Both PGSS and Horae are inefficient in removing expired edges due to the hierarchical structure. HIGGS \cite{higgs} employs a bottom-up approach to dynamically construct matrices that are arranged into a tree structure. The matrices in leaf nodes are used to directly store graph edges in each time interval, whereas the matrices in non-leaf nodes store aggregated edges and timestamps derived from their children. However, HIGGS needs to traverse many matrices to query a specific edge with different timestamps, degrading the query efficiency.  
+
+
+In summary, we compare GeminiSketch with other sketches in Table \ref{table1} and observe that GeminiSketch excels in all requirements. Most of them only focus on graph streams without temporal information even though they can achieve memory efficiency. The methods that incorporate temporal information have high cost in updating, memory usage, and expired edge elimination. Summarizing temporal graph streams is a challenging work since it needs to efficiently eliminate expired edges from a large number of edges as time goes on, while accurately retrieving graph queries. Therefore, we propose GeminiSketch to fulfill this gap by achieving fast graph queries, memory efficient storage, and accurate expired edge elimination.
+
+
+\section{Problem Definitions}
+In this section, we provide some definitions in temporal graph stream summarization. 
+
+\textbf{Definition 1 (Temporal Graph Stream)}. A temporal graph stream is a continuous and time-evolving sequence of data items $S= \langle e_1, e_2,..., e_x,... \rangle $. Each item is represented as $e_x= ( \langle s_x,d_x \rangle, w_x, t_x ) $, indicating a directed edge from vertex $s_x$ to vertex $d_x$ at timestamp $t_x$ with weight $w_x$. The edge $e_x$ may appear multiple times at different timestamps. Therefore, a temporal graph can be modeled as $G=(V, E, T)$, where $V$ is the set of vertices, $E $ is the set of edges that appear within the given time $T$ (known as active edges), and $T$ is the temporal information that represents the lifetime of the graph. When $T$ is a discrete timestamp, $G$ is a graph snapshot at the time point $T$. When $T$ is a time interval, $G$ records the aggregation of multiple snapshots in the time interval $T$. The aggregation can be operations that sum, maximize, and minimize the weights of edges with the same vertices. We denote that $|V|$ is the number of vertices and $|E|$ is the number of edges. 
+
+
+\textbf{Definition 2 (Temporal Graph Sketch)}. Given a temporal graph $G=(V, E, T)$ formed by a temporal graph stream $S$ within $T$, a temporal graph sketch $G_s=(V_s, E_s, T)$ is a compact summarization of $G$ constructed by a hash function $F(\cdot) $ to downscale graphs, where $V_s$ is the set of vertex hash results $\{F(v)|v \in V \} $ that satisfies $|V_s| \ll |V|$, $E_s$ is the set of edge hash results $\{ \langle F(s),F(d) \rangle | \langle s,d \rangle  \in E \}$ that satisfies $|E_s| \ll |E|$. Due to hash collisions, the weight of each edge in $E_s$ is the cumulative weight of all conflicting edges in $E$. 
+
+\textbf{Definition 3 (Temporal Graph Queries)}. Given a temporal graph $G=(V, E, T)$, there are three types of query primitives of temporal graphs: edge-related queries, vertex-related queries, and time-related queries \cite{brito2022review}. All these queries need to specify a time interval $[t_b, t_e]$ within $T$. When $t_b$= $t_e$, queries are classified as point-time queries. When $t_b < t_e$, we refer to them as interval-time queries.
+
+• Edge-related queries: query edge information during $[t_b, t_e]$, e.g., checking whether there is an edge within $[t_b, t_e]$. 
+
+• Vertex-related queries: query vertex information during $[t_b, t_e]$, e.g., finding neighbors of vertex $v$ or whether $v \in V $ within $[t_b, t_e]$.  
+
+• Time-related queries: query general information of temporal graph during $[t_b, t_e]$, e.g., finding all active edges within $[t_b, t_e]$, checking relationship among vertices in $[t_b, t_e]$.
+
+Based on these primitives, we can obtain all the information from the temporal graph, e.g., active subgraphs, reachable path, shortest paths among vertices, persistent community. 
+
+
+\section{GeminiSketch Design}
+In this section, we discuss the data structure and basic operations of GeminiSketch. 
+
+\subsection{GeminiSketch Overview}
+As shown in Figure \ref{structure}, GeminiSketch contains two $n \times n$ matrices, denoted $G_1$ and $G_2$. They are alternately used to store temporal graphs, named working matrix and idle matrix. When the working matrix nears capacity, we will freeze it and shift the edge update to the idle one. The dual-matrix design, whose memory usage is equivalent to a single matrix of current methods, stems from observations of temporal graph streams where recent edges dominate while older ones expire. The single matrix stores new edges and expired edges together, increasing hash collisions and inefficient graph queries.  
+
+ 
+Each matrix has a working status (WS), a global timestamp (GT), and three global pointers (HP, TP, and MP). The WS represents the working status of the matrix, where ``0'' denotes the matrix is working and ``1'' denotes the matrix is idle. The GT records the most recent timestamp of the edges stored in the matrix, which is used to accelerate the speed of graph queries and help to eliminate expired edges. The HP and TP act as head and tail pointers of a virtual bucket queue, which is constructed based on the accessed time of the bucket in each matrix. The virtual bucket queue is used to implicitly reserve the arrival orders for all edges. The oldest edges are eliminated from the bucket pointed by HP, whereas completely new edges are inserted into the bucket indicated by TP. MP points to the bucket that marks the end position of each round of expired edge elimination. This design enables GeminiSketch to quickly eliminate expired edges rather than traverse all buckets, which supports real-time management of the temporal graph. In particular, we construct the virtual bucket queue to take advantage of the queue to quickly determine the first accessed bucket. However, we can delete any bucket in the virtual queue based on the status of the bucket. 
+
+
+\begin{figure}
+	\centering
+	\includegraphics[width=0.7\linewidth]{figures/datastructure.png}
+	\caption{The structure of GeminiSketch.}
+	\label{structure}
+\end{figure}
+
+The bucket in the matrix is represented as $G_{\{1,2\}}[i][j] (1 \leq i,j \leq n)$. We use $G[i][j]$ for simple representation. Each bucket maintains: (i) three variable fields \{$ec$, $vx$, CF\}, where $ec$ is a counter that records the number of edges stored in the bucket, $vx$ are the source and destination vertices of the edge, CF is a flag that denotes whether the bucket is the last one in the hash chain; (ii) a list that stores edges. Each element in the list represents an edge and is expressed as \{$w$, $t$, $suc$\}, where $w$ is the edge weight, $t$ is the timestamp, and $suc$ points to successor element in the list; (iii) three pointers \{$bqp$, $lhp$, $ltp$ \}, where $bqp$ is a pointer of virtual bucket queue that points to the successor bucket, $lhp$ and $ltp$ are the head pointer and tail pointer that point to the first and last element of the list. 
+
+GeminiSketch utilizes two kinds of hash functions. The first is the hash function $F( \cdot ) $, whose value range is $[0,N) $. It transforms a temporal graph stream into the corresponding temporal graph sketch. The second is chain hashing $H( \cdot ) $, which is applied to pinpoint an appropriate bucket within the matrix. It contains a set of hash functions $\{h_1( \cdot ),h_2( \cdot ),...,h_r( \cdot )  \} $ with value range $[0,n)$, $r$ is not a large value but is sufficient to locate the bucket. For edge $e= \langle s,d \rangle $, we first calculate $ \tilde{s} = F(s)$ and $\tilde{d}=F(d) $ as its location in the temporal graph sketch. Then, we use $h_1$ to find the bucket $G[h_1(\tilde{s})][h_1(\tilde{d})]$. If it has been occupied by another edge, we use $h_2$ to find another bucket. The hashing process continues until the appropriate bucket (empty or occupied by $ \langle \tilde{s}, \tilde{d} \rangle  $) is found. The hash results of $\tilde{s}$ (similarly for $\tilde{d}) $ are calculated as follows: 
+\begin{equation}
+\begin{cases} h_1 (\tilde{s}) =  (q \times \tilde{s}+p)  \% n, c=1 \\ h_c (\tilde{s}) = (q \times h_{c-1}(\tilde{s})+p) \%n, 2 \leq c  \leq  r \end{cases} \notag
+\end{equation}
+where $q$ and $p$ are selected primer numbers. The hash functions in $H( \cdot ) $ are independent with each other, as proven in \cite{l1999tables}. 
+
+\subsection{Update Operations}
+
+Initially, GeminiSketch is empty and has the following three update operations to summarize temporal graph streams.   
+
+\textbf{Insertion}. As described in Algorithm 1, for edge $e= ( \langle s,d \rangle , w, t ) $, we first find the  working matrix by checking whose WS is 0. Then we locate the appropriate bucket $G[H(\tilde{s})][H(\tilde{d})]$. During the locating process guided by chain hashing, we set the CF fields of the buckets that are occupied by other edges to 0. There are two cases:
+
+1) $G[H(\tilde{s})][H(\tilde{d})]$ is empty, we increase $ec$ by 1, update $vx$, set CF to 1, add $e$ to $G[H(\tilde{s})][H(\tilde{d})].list$ as the first element, update GT of the working matrix to $t$. If $G[H(\tilde{s})][H(\tilde{d})]$ is the first updated bucket of the matrix, HP, MP and TP should point to it; otherwise, insert it to the tail of virtual bucket queue by visiting TP;
+ 
+2) $G[H(\tilde{s})][H(\tilde{d})]$ has been occupied, the new edge should be added to the end of $G[H(\tilde{s})][H(\tilde{d})].list$, update $ec$ and GT. In this case, $G[H(\tilde{s})][H(\tilde{d})]$ stores the latest edge and should be shifted to the tail of the virtual bucket queue. However, the edges from the vertex $\tilde{s}$ to $\tilde{d}$ may arrive at different times. If we simply shift the bucket to the tail, the timeline of the virtual bucket queue is out of order since the edges that arrived early are moved to the back. Therefore, we leave $G[H(\tilde{s})][H(\tilde{d})]$ in the original position to maintain its access order.   
+
+Figure \ref{update} gives an example of edge insertion. Given three edges arrive sequentially, denoted $e_1= ( \langle s_1,d_1 \rangle , w_1, t_1 ) $, $e_2= ( \langle s_2,d_2 \rangle , w_2, t_2 ) $, and $e_3= ( \langle s_1,d_1 \rangle , w_3, t_3 ) $. $e_1$ is hashed into $G[H(\tilde{s_1})][H(\tilde{d_1})]$ which is the first updated bucket of the matrix. Thus, we update the fields of the bucket and make HP, MP, and TP point to it. $e_2$ is mapped to $G[H(\tilde{s_1})][H(\tilde{d_1})]$ but it is occupied by $e_1$. Therefore, we first set $G[H(\tilde{s_1})][H(\tilde{d_1})]$.CF to 0 and then find another empty bucket $G[H(\tilde{s_2})][H(\tilde{d_2})]$. TP moves to $G[H(\tilde{s_2})][H(\tilde{d_2})]$ and GT updates to $t_2$. $e_3$ has same vertices with $e_1$ and we add $e_3$ to $G[H(\tilde{s_1})][H(\tilde{d_1})]$, increase $ec$, and update GT to $t_3$. 
+
+\begin{figure}
+	\centering
+	\includegraphics[width=0.85\linewidth]{figures/update.png}
+	\caption{Insertion operation of GeminiSketch.}
+	\label{update}
+\end{figure}
+
+\begin{algorithm}[t] 
+	\caption{\textbf{: Insertion operation of GeminiSketch}} 
+	\begin{algorithmic}[1] 
+		\REQUIRE $e= ( \langle s,d \rangle , w, t ) $, GeminiSketch.  \\
+		\ENSURE Updated GeminiSketch.
+		\STATE Find the working matrix $G$;
+            \STATE $ \tilde{s}, \tilde{d} = F(s), F(d) $;
+            \STATE \textbf{for} ($c=1;c \leq r; c++$):
+            \STATE \quad $i, j = h_c(\tilde{s}), h_c(\tilde{d})$;
+            \STATE \quad \textbf{if} $G[i][j].vx = \langle s,d \rangle || G[i][j]=NULL$:
+            \STATE \quad \quad break;
+	      \STATE \quad \textbf{else}: 
+	      \STATE \quad \quad $G[i][j].CF=0$;
+            \STATE \textbf{if} $G[i][j]=NULL$:
+            \STATE \quad  $G[i][j].ec$ += 1;
+            \STATE \quad  $G[i][j].vx= \langle s,d \rangle$;
+            \STATE \quad  $G[i][j].CF= 1$;
+            \STATE \quad  Insert $e$ to $G[i][j].list$;
+            \STATE \quad  $G.GT=t$;
+            \STATE \quad  \textbf{if} TP = NULL:
+            \STATE \quad \quad  HP, MP, TP point to $G[i][j]$;
+            \STATE \quad  \textbf{else}: 
+            \STATE \quad \quad  Insert $G[i][j]$ to the tail of virtual bucket queue;
+            \STATE \textbf{else}: 
+            \STATE \quad $G[i][j].ec$ += 1;
+            \STATE \quad Insert $e$ to $G[i][j].list$;
+            \STATE \quad $G.GT=t$
+        \label{updatealgorithm}
+	\end{algorithmic}
+\end{algorithm}
+
+\textbf{Expired edge elimination}. When the edges that arrived early fall outside the time window, expired edges need to be removed one by one from the head of the virtual bucket queue. Since multiple edges with the same vertices but different timestamps are stored in one bucket, only the first arrived edge adheres to the principle of bucket queue. For example, the second element in a particular bucket may arrive much later than the first element in its successor bucket, meaning that it is still active. Consequently, to prevent accidental removal of non-expired edges, we propose a new expired edge elimination method, called \textit{Rolling-out} strategy. It allows us to pinpoint true expired edges in a wavering manner along the virtual bucket queue, rather than simply directly remove all the edges in the foremost bucket at once.  
+
+
+
+\textit{Rolling-out} strategy: At the beginning, we scan all edges of the bucket positioned at the head of the virtual bucket queue. For each edge encountered, we perform a check: If the edge is expired, we promptly remove it from the list and decrease $ec$ by 1. Conversely, if the edge is active, we bypass this particular bucket and immediately check its successor bucket. As we progress through the buckets, when $ec$ of a bucket reaches 0, we remove that bucket from the virtual bucket queue and initialize it, preparing it for future use. This elimination process persists until we encounter a bucket whose first edge is non-expired. After that, we make MP point to that bucket. As time goes on, the next round of eliminating expired edges is triggered when the first edge of MP is out of the window. In response, MP will move to the next non-expired bucket accordingly. We continuously repeat the above process to remove expired edges, as described in Algorithm 2. 
+
+Figure \ref{elimination} provides an example of the expired edge elimination process employing the \textit{Rolling-out} strategy. For the sake of clarity, the representation of buckets has been simplified. 
+
+
+• First round (Figure \ref{elimination} (a)): Given that $t_4$ is the elimination time, we traverse the bucket from the head of the virtual bucket queue. During this process, we first identify three expired edges in $G[H(s_1)][H(d_1)]$ and then remove them from the edge list. Next, we find that the first element of the successor bucket is non-expired. Thus, we direct MP to point towards $G[H(s_2)][H(d_2)]$. 
+
+• Second round (Figure \ref{elimination} (b)): Suppose that the elimination time is $t_6$, the first edge in the bucket to which MP points is outside the time window, triggering the second round of elimination. Since the last edge in $G[H(s_1)][H(d_1)]$ has been removed, we remove $G[H(s_1)][H(d_1)]$ from the queue and reposition HP to point to its successor bucket. Similarly, we identify and eliminate two edges from $G[H(s_2)][H(d_2)]$ and one edge from $G[H(s_3)][H(d_3)]$. Finally,  we adjust MP to point to $G[H(s_4)][H(d_4)]$. 
+
+\begin{figure}
+	\centering
+	\subfigure[First round: elimination time is $t_4$.]{
+	\includegraphics[width=1\linewidth]{figures/elimination1.png}}
+	\subfigure[Second round: elimination time is $t_6$.]{
+	\includegraphics[width=1\linewidth]{figures/elimination2.png}}
+	\caption{Example of running \textit{Rolling-out} strategy.}
+	\label{elimination}
+\end{figure}
+
+\begin{algorithm}[t] 
+	\caption{\textbf{: Expired edge elimination of GeminiSketch}} 
+	\begin{algorithmic}[1] 
+		\REQUIRE Elimination time $T_e$, GeminiSketch.  \\
+		\ENSURE  GeminiSketch with no expired edges.
+            \STATE \textbf{if} $\text{MP}.list.lhp.t \leq T_e$:
+            \STATE \quad  WP = HP;
+            \STATE \quad \textbf{while} $\text{WP} \neq \text{MP}$:
+            \STATE \quad \quad  \textbf{while} $(\text{WP}.list.lhp.t \leq T_e )$: 
+            \STATE \quad \quad \quad $\text{WP}.ec$  -= 1;
+            \STATE \quad \quad \quad \textbf{if} $\text{WP}.ec = 0 $:
+            \STATE \quad \quad \quad \quad NB = WP;
+            \STATE \quad \quad \quad \quad $\text{WP} = \text{WP}.bqp $;
+            \STATE \quad \quad \quad \quad Remove NB from the virtual bucket queue;
+            \STATE \quad \quad \quad \textbf{else}:
+            \STATE \quad \quad \quad \quad $\text{WP}.list.lhp = \text{WP}.list.lhp.suc  $;
+            \STATE \quad \quad  $\text{WP} = \text{WP}.bqp $; 
+            \STATE \quad \textbf{while} ($\text{MP}.list.lhp.t \leq T_e $):
+            \STATE \quad \quad S = MP;
+            \STATE \quad \quad \textbf{while} ($\text{S}.list.lhp.t \leq T_e $): 
+            \STATE \quad \quad \quad $\text{S}.ec$ -= 1;
+            \STATE \quad \quad \quad \textbf{if} $\text{S}.ec = 0 $:
+            \STATE \quad \quad \quad \quad NB = S;
+            \STATE \quad \quad \quad \quad $\text{MP} = \text{MP}.bqp $;
+            \STATE \quad \quad \quad \quad Remove NB from the virtual bucket queue;
+            \STATE \quad \quad \quad \textbf{else}:
+            \STATE \quad \quad \quad \quad $\text{S}.list.lhp = \text{S}.list.lhp.suc $;
+            \STATE \quad \quad  $\text{MP} = \text{MP}.bqp $; 
+	\end{algorithmic}
+\end{algorithm}
+
+
+
+
+\textbf{Matrix switchover}. This operation serves to switch between the working matrix and the idle matrix. The congestion status of the working matrix has a significant influence on the number of chain hashing computations. As the matrix becomes increasingly crowded, the number of hash operations necessary to find the appropriate bucket also increases. In such a situation, the time overhead associated with updating surpasses the space overhead. To address this issue, we should freeze the working matrix and activate the idle one with the aim of reducing the time consumption during updates. Many counting methods can be used to achieve our goal. To accurately assess the level of congestion, we maintain a short queue of length $l$, which records the number of hash calculations for the most recent $l$ updates. If the average number of hash calculations exceeds a predefined threshold, we will carry out the matrix switchover operation and update the WS of both matrices. Simultaneously, the \textit{Rolling-out} strategy continues to operate on the frozen matrix until all expired edges within it have been eliminated. Once this is accomplished, the elimination process then shifts to the working matrix.
+
+
+
+\subsection{Query Operations}
+
+For all types of temporal queries, we should first find the matrix that stores their corresponding graph information according to the query time. Given a query with a time interval $[t_b, t_e]$ and assuming that the minimum GT among the two matrices is $T_m$, there are three cases: 1) if $t_e \leq T_m$, we perform the query operation on the matrix that has $T_m$; 2) if $T_m < t_b$, we perform graph query on other matrix; 3) if $t_b \leq T_m \leq t_e$, we first split the query time interval into $[t_b, T_m]$ and $(T_m, t_e]$, and then conduct the query on both two matrices. The final query is the integration of two returned queries. After finding the corresponding matrix, we can perform the following basic graph queries on GeminiSketch. 
+
+
+\begin{algorithm}[t] 
+	\caption{\textbf{: Temporal edge query of GeminiSketch}} 
+	\begin{algorithmic}[1] 
+		\REQUIRE $Q_e= (\langle s,d \rangle , [t_b, t_e] )$, GeminiSketch.  \\
+		\ENSURE  The queried edge information.
+            \STATE Calculate $ H(\tilde{s}), H(\tilde{d})$;
+            \STATE \textbf{if} $G[H(\tilde{s})][H(\tilde{d})]$ is empty:
+            \STATE \quad \textbf{return} False;
+            \STATE \textbf{else}:
+            \STATE \quad weight = 0
+            \STATE \quad \textbf{for} each edge $e$ in $G[H(\tilde{s})][H(\tilde{d})].list$:
+            \STATE \quad \quad \textbf{if} $t_b \leq e.t \leq t_e$:
+            \STATE \quad \quad \quad weight += $e.w$
+            \STATE \quad \textbf{if} weight = 0:
+            \STATE \quad \quad \textbf{return} False;
+            \STATE \quad \textbf{else}:
+            \STATE \quad \quad \textbf{return} weight
+	\end{algorithmic}
+\end{algorithm}
+
+
+\textbf{Temporal edge query}. As described in Algorithm 3, for query $Q_e= ( \langle s,d \rangle , [t_b, t_e] )$, we map the edge $ \langle s,d \rangle $ to $G[H(\tilde{s})][H(\tilde{d})]$ and traverse $G[H(\tilde{s})][H(\tilde{d})].list$ to judge whether the edge is active within $[t_b, t_e]$. If it does, we return the aggregated edge weight. Otherwise, we report False. Additionally, GeminiSketch can rapidly estimate the statistics of active edges within a time interval, which is not well supported by other work. Given a time interval, we can find the edges by traversing the buckets one by one from the head of virtual bucket queue and perform estimation, e.g., the number of active edges or the number of different active edges.  
+
+\textbf{Temporal vertex query}. As described in Algorithm 4, for query $Q_v= ( v, [t_b, t_e] )$, we obtain $r$ rows (columns) of $v$ by computing $H(\tilde{v})$ and travel through all the buckets in these rows (columns) to find the buckets that contain $v$. If there is no bucket having $v$, we return False. Otherwise, we report True. We can also access their edge list and select the active edges by comparing the timestamp with $[t_b, t_e]$. We add picked edges to the query set and support many derived queries, e.g., the total outgoing (incoming) weight of vertex $v$ and the number of outgoing (incoming) edges of $v$ within $[t_b, t_e]$.   
+
+\begin{algorithm}[t] 
+	\caption{\textbf{: Temporal vertex query of GeminiSketch}} 
+	\begin{algorithmic}[1] 
+		\REQUIRE $Q_e= (v , [t_b, t_e] )$, GeminiSketch.  \\
+		\ENSURE  The queried vertex information.
+            \STATE $ \tilde{v} = F(v) $;
+            \STATE \textbf{for} ($c=1;c \leq r; c++$):
+            \STATE \quad $i = h_c(\tilde{v})$;
+            \STATE \quad \textbf{for} ($j=1;j \leq n; j++$):
+            \STATE \quad \quad \textbf{if} $G[i][j]$ contains $v$:
+            \STATE \quad \quad \quad \textbf{return} True;
+	      \STATE \quad \quad \textbf{else}: 
+            \STATE \quad \quad \quad \textbf{return} False;
+	\end{algorithmic}
+\end{algorithm}
+
+
+\textbf{Temporal subgraph query}. For subgraph query $Q_{s}= ( \langle s_1,d_1 \rangle ,.., \langle s_k,d_k \rangle , [t_b, t_e] )$, we run Algorithm 1 for each edge in the subgraph. If there is an edge query that returns False, we report False to represent that the subgraph is not exactly matched in the queried time interval. Otherwise, we sum up the queried edge weights as the query result. We can also give the heavy edges in the subgraph.   
+
+\textbf{Temporal reachability query}. For reachability query $Q_{r}= ( \langle s,d \rangle , [t_b, t_e] )$, we can adopt any graph traversal method by imposing a time constraint on the path search to find whether there is a path from $s$ to $d$. If it has, we can return True. Otherwise, we report False to denote $d$ is unreachable from $s$ in the time interval $[t_b, t_e]$.   
+
+
+\textbf{Compensation of chain cut-off}. Due to hash collisions, the hash results of different vertices may be identical, causing their hash chains to overlap. Suppose $G[H(\tilde{s_1})][H(\tilde{d_1})]$ is a bucket in the hash chain of $\langle s_2,d_2 \rangle $ and lies outside the time window. When running \textit{Rolling-out} strategy, $G[H(\tilde{s_1})][H(\tilde{d_1})]$ is initialized, causing a hash chain cut-off of $\langle  s_2,d_2 \rangle $. This situation leads to false negative when querying the information of $ \langle  s_2,d_2 \rangle $. In order to compensate for this problem, when encountering an empty bucket during matching buckets on the hash chain, we continue to check $g$ positions by using chain hashing, instead of simply returning False. 
+
+
+
+
+\section{Theoretical Analysis}
+In this section, we analyze the time and space complexity, and query accuracy of GeminiSketch.
+\subsection{Time and Space Complexity}
+
+\textbf{Time complexity}: Because inserting each edge requires finding at most $r$ buckets and updating several fields with $O(1)$ complexity, the update time complexity is $O(1)$ since $r$ is not a very large value. In the process of eliminating expired edges, we begin at the head of the virtual bucket queue rather than scanning all $n \times n$ buckets. Therefore, the elimination of expired edges achieves $O(1)$ time complexity. The time complexity of the edge query has the same time complexity as that of the insertion operation. A vertex query needs to traverse $r$ rows (columns) with $n$ buckets, which has $O(rn)$ complexity. A subgraph query with $k$ edges involves performing a query for each edge, so the time complexity is $O(rk)$. A reachability query often necessitates multiple vertex queries. In the best-case, the time complexity is $O(rn)$. In the worst-case, where we need to perform vertex queries for a large subset of $V_s$, the time complexity escalates to $O(rn|V_s|)$, where $|V_s|$ is the number of vertices in $G_s$. In summary, GeminiSketch demonstrates efficient time complexity characteristics for various operations, making it suitable for handling temporal graph streams with reasonable computational resources. 
+
+\textbf{Space complexity}: GeminiSketch records the edges of a temporal graph sketch by additionally utilizing some fields to realize insertion, expired edge elimination, matrix switchover, and graph query retrieval. The memory usage of these fields is much lower than the memory usage of storing edges of the temporal graph sketch. Therefore, the space complexity of the GeminiSketch is $O(|E_s|)$, where $|E_s|$ is the number of edges in the temporal graph sketch $G_s$ and is determined by the value range of the hash function $F( \cdot ) $. 
+
+\subsection{Query Accuracy Analysis}
+
+GeminiSketch performs two steps to summarize temporal graph streams. In the first step, it uses $F( \cdot )$ to transform a temporal graph stream to a temporal graph sketch. The errors of this step brought to temporal graph queries are caused by hash collisions, which have been discussed in detail in \cite{gou2022graph}. Therefore, we omit the error proof of the first step. In the second step, GeminiSketch uses chain hashing $H(\cdot )$ to find appropriate buckets to store graph information. This step contains errors coming from the chain cut-off problem, which causes temporal query failure. Thus, in the following, we mainly analyze the query failure error in the second step. 
+
+
+Given a temporal graph sketch $G_s=(V_s, E_s, T)$, $\tilde{e}$ is a temporal edge, $E_1(\tilde{e})$ is the set of edges that have the same source or destination vertex as $\tilde{e}$, $E_2(\tilde{e})$ is the set of edges that do not share the same vertices as $\tilde{e}$. For each edge in $E_1(\tilde{e})$, the probability that they have no collision is $\text{P}_1=1- \frac{1}{n}$. For each edge in $E_2(\tilde{e})$, the probability that it is not stored in the same bucket is $\text{P}_2=(1- \frac{1}{n} )^2 $. Suppose $\tilde{e}$ is stored in ($y$+1)-th bucket on the hash chain. If $\tilde{e}$ collides with an edge in one of the $y$ buckets that lies ahead and the edge is removed before $\tilde{e}$, the chain cut-off occurs. The probability that $\tilde{e}$ collides with the edges of $E_1(\tilde{e})$ at least once is
+\begin{equation}
+ \bar{\text{P}}_1=1-((1- \frac{1}{n} )^y)^{|E_1( \tilde{e} )|}=1-e^{- \frac{y|E_1( \tilde{e} )|}{n} }  \notag
+\end{equation}
+
+Similarly, the probability that $\tilde{e}$ collides with the edges of $E_2(\tilde{e})$ at least once is
+\begin{equation}
+\bar{\text{P}}_2=1-((1- \frac{1}{n} )^{2y})^{|E_2( \tilde{e} )|}=1-e^{- \frac{2y|E_2( \tilde{e} )|}{n} }  \notag
+\end{equation}
+
+Therefore, the probability that chain cut-off occurs is $\text{P}_{cut}= \bar{ \text{P}} _1 \times \bar{\text{P}} _2$. As $y < r \ll n$, $\text{P}_{cut}$ is mainly influenced by $|E_1( \tilde{e} )|$ and $|E_2( \tilde{e} )|$, but is still a small value. Furthermore, in the skewed distribution scenario, if $\tilde{e}$ is a heavy edge, it will be mainly affected by the edges in $E_2(\tilde{e})$. But we use \textit{Rolling-out }elimination strategy to timely remove expired edges (mostly light edges), the above affect becoming small. Actually, the temporal edges arrive out of order, and thus the process of removing expired edges is also irregular, which reduces $\text{P}_{cut}$. To address the chain cut-off problem, we have proposed the compensation method in Subsection 4.3, which has been proven effective in performance evaluation.   
+
+
+
+\section{Performance Evaluation}
+In this section, we perform a series of experiments to show the performance of GeminiSketch with respect to ablation study ($\S \text{VI.B}$), query accuracy ($\S \text{VI.C}$), efficiency ($\S \text{VI.D}$), and case study on Neo4j ($\S \text{VI.E}$). We begin by describing experimental settings. Next, experimental results on performance evaluations are reported. We release the source code of GeminiSketch on GitHub \cite{geminisketchcord}.
+
+
+
+\subsection{Experimental Setting}
+
+\textbf{Experiment platform}: All experiments are conducted using C++ on a machine with a 10-core processor (20 threads, Intel(R) Xeon(R) Silver 4210R CPU $@$ 2.40GHz) and 62 GB DRAM memory.
+
+\textbf{Datasets}: We use four real-world temporal graph datasets:
+
+• Stackoverflow \cite{Sx-stackoverflow}: A temporal network of interactions on the stack exchange web site Stack Overflow, which contains $2, 601, 977$ vertices and $63,497,050$ temporal edges.
+
+• Wiki \cite{wiki}: A temporal network representing Wikipedia users editing each other's Talk page, which contains $1,140,149$ vertices and $7,833,140$ temporal edges.
+
+• Reddit \cite{Reddit}: The hyperlink network represents the directed connections between two subreddits, which contains $55,863$ vertices and $858,490$ temporal edges.
+
+• Super User \cite{superUser}: A temporal network of interactions on the stack exchange website, which contains $194,085$ vertices and $1,443,339$ temporal edges.
+
+\textbf{Evaluation metrics}: We use the following metrics:
+
+
+• Average Relative Error (ARE): It is used to measure the accuracy of queried weights in the tasks of edge query, vertex query, and subgraph query. ARE is calculated as $\frac{1}{|q|} \sum\nolimits_{i = 1}^{|q|} |{\hat q}_i-q_i|/q_i$, where ${\hat q}_i$ is queried weight, $q_i$ is true weight, and $|q|$ is the number of queries.
+
+
+• Average Precision: It is used to measure the accuracy of reachability query. Since graph sketch has only false positives, the average precision is calculated as 
+$\frac{1}{z} \sum\nolimits_{i = 1}^{z} |r_i|/|{\hat z}_i|$, where $z_i$ is the accurate set of reachable vertices, ${\hat z}_i$ is the set of queried reachable vertices, $z$ is the size of query set.
+
+• Throughput: We use million operations per second (Mops) to evaluate the throughput of all methods.
+
+\textbf{Baselines}: We compare GeminiSketch with current sketches that exhibit excellent performance in graph stream summarization, including TCM \cite{tang2016graph}, GSS \cite{gou2022graph}, SBG \cite{hassan2018sbg}, Auxo \cite{jiang2023auxo}, Horae \cite{chen2022horae}, ITeM \cite{slidingitem}, and HIGGS \cite{higgs}. Since TCM, GSS, SBG, and Auxo lack direct support for temporal range queries, we enhance them using the temporal range decomposition scheme \cite{chen2022horae}, denoted as TCM+time, GSS+time, SBG+time, and Auxo+time. We also compare GeminiSketch with current indexing structures for temporal graph streams on efficiency, including EdgeLog \cite{bui2003computing}, Evelog \cite{caro2015data}, Smo-index \cite{romero2012smo}, and WBIndex with timestamps (WBIndex+time) \cite{qiu2023wind}. For all methods, the memory budget is fixed at 20MB to ensure a uniform experimental setting, and the parameters are set according to the original papers. For GeminiSketch, expiration threshold (the maximum allowed time difference between current time and edge time) is set to 100 days based on the time spans of the datasets. The conflict threshold $k$ in the matrix switchover operation and the length of hash chain $r$ are set to 20. But only a very small portion of the edges is hashed more than eight times since we timely eliminate expired edges to make room for new edges. The length of the short queue is 10.
+
+\begin{figure*}
+	\centering
+	\subfigure[\textbf{Stackoverflow}]{
+		\includegraphics[width=0.22\linewidth]{GeminiSketch for ICDE/figures/Ablation Study/矩阵切换12_1.pdf}}
+	\subfigure[\textbf{Wiki}]{
+		\includegraphics[width=0.22\linewidth]{GeminiSketch for ICDE/figures/Ablation Study/矩阵切换12_2.pdf}}
+	\subfigure[\textbf{Reddit}]{
+			\includegraphics[width=0.22\linewidth]{GeminiSketch for ICDE/figures/Ablation Study/矩阵切换13_3.pdf}}
+		\subfigure[\textbf{Super User}]{
+			\includegraphics[width=0.22\linewidth]{GeminiSketch for ICDE/figures/Ablation Study/矩阵切换13_4.pdf}}
+	\caption{Accuracy of dual-matrix and single-matrix design.}
+	\label{accuracyofmatrix}
+\end{figure*}
+
+
+\begin{figure*}
+	\centering
+	\subfigure[\textbf{Stackoverflow}]{
+		\includegraphics[width=0.22\linewidth]{GeminiSketch for ICDE/figures/Ablation Study/矩阵切换21_1.pdf}}
+	\subfigure[\textbf{Wiki}]{
+		\includegraphics[width=0.22\linewidth]{GeminiSketch for ICDE/figures/Ablation Study/矩阵切换22_2.pdf}}
+	\subfigure[\textbf{Reddit}]{
+			\includegraphics[width=0.22\linewidth]{GeminiSketch for ICDE/figures/Ablation Study/矩阵切换22_3.pdf}}
+		\subfigure[\textbf{Super User}]{
+			\includegraphics[width=0.22\linewidth]{GeminiSketch for ICDE/figures/Ablation Study/矩阵切换22_4.pdf}}
+	\caption{Efficiency of dual-matrix and single-matrix design.}
+	\label{efficiencyofmatrix}
+\end{figure*}
+
+\textbf{Temporal query construction}: Due to the characteristics of temporal graph streams, it is difficult to process entire data at once. Therefore, we divide the streams into fixed-size and non-overlapping windows to efficiently analyze data while controlling memory usage. We set each window size to 50,000. However, existing methods lack an effective strategy to eliminate expired edges as the window moves. Therefore, we reinitialize their structures in each new window to ensure that the query results contain only graph information within that window. This re-initialization process is necessary since the methods may accumulate expired edges, degrading accuracy and efficiency over time. For every temporal query, we adjust the query range within a span of $100$ days. We randomly generate $10,000$ edge queries and $5000$ vertex queries. For subgraph query, we set the subgraph size from 50 to 200 and generate 1000 queries for each size. For path query, we set the path length from 1 to 10 and construct 1000 queries for each length. All the results are the average of 1000 runs.
+
+
+
+\subsection{Evaluations on Ablation Study}
+
+\begin{figure}
+	\centering
+	{\includegraphics[width=0.65\linewidth]{GeminiSketch for ICDE/figures/Ablation Study/Figure_2_Removal_Comparison.pdf}}
+	\caption{Throughput of GeminiSketch with three strategies.}
+	\label{rolingexe}
+\end{figure}
+
+
+\textbf{The effectiveness of dual-matrix design}: We compare our dual-matrix design with the single-matrix design in accuracy and efficiency of edge query under the same memory (the results are similar for other queries). The differences between them lie only in the size of the matrix and whether the matrix switchover operation is used. Figure \ref{accuracyofmatrix} and Figure \ref{efficiencyofmatrix} show the ARE of the edge query and the average length of the hash chain of both designs. The x-axis ``Window Step'' indicates the incremental movement of the time window along the temporal dimension. The results indicate that, compared to the single-matrix design, our dual-matrix design reduces the error by an average of 26\% and shortens the hash chain length by approximately 70\% to 108\%.
+
+
+\textbf{The effectiveness of elimination strategy}: We compare accuracy and efficiency of three elimination strategies on edge query, namely the \textit{Rolling-out} elimination strategy proposed in this paper, the full-scan elimination strategy that scans the entire matrix per update, and the lazy elimination strategy that only scans the bucket accessed by an incoming edge. Figure \ref{rolingexe} shows that our strategy and lazy strategy are around five times faster than the full-scan strategy. Although the speed of the lazy strategy is similar to our strategy, its delayed edge elimination introduces query errors, as shown in Table \ref{table2}.
+
+\begin{table}[t]
+	\centering
+	\caption{ARE of edge query of three elimination strategies.}
+	\begin{tabular}{ccccc}%
+		\toprule
+		\textbf{Strategy}& \textbf{SO}& \textbf{Wiki} &\textbf{Reddit} &\textbf{SU}  \\
+		\midrule
+             Rolling-out    & \textbf{0.0168}  & \textbf{0.00698}  & \textbf{0.00356}  &\textbf{0.00545}     \\
+             Lazy        & 0.0323   & 0.01152    &  0.00649   & 0.00904 \\ 
+            Full-scan      & 0.0171 & 0.00721 & 0.00361 & 0.00527     \\
+		\midrule
+		\multicolumn{5}{l}{SO: Stackoverflow; SU: Super User.} \\
+        
+		\bottomrule
+	\end{tabular}
+	\label{table2}
+\end{table}
+
+
+\textbf{The effectiveness of chain cut-off compensation}: Because chain cut-off problem is the main error in GeminiSketch, we test the impact of $g$ in the chain cut-off compensation on edge query accuracy, as shown in Figure \ref{Chain Cut-off}. Our findings reveal that when $g=1$, the ARE shows an improvement of approximately $16\%-21\%$ compared to $g=0$. However, no further improvement increases as $g$ increases, since additional errors are introduced. Based on the trade-off between accuracy and computational cost, we set $g$ = 1 as the default value.
+
+\begin{figure}
+	\centering
+	{\includegraphics[width=0.6\linewidth]{figures/ablationstudy/cutofcompensation.pdf}}
+	\caption{Results of chain cut-off compensation.}
+	\label{Chain Cut-off}
+\end{figure}
+
+\subsection{Evaluations on Query Accuracy}
+
+\begin{figure*}
+	\centering
+	\includegraphics[width=0.95\linewidth]{GeminiSketch for ICDE/figures/accuracy/edgequery/Figure_English_Combined_4x1.pdf}
+	\caption{Average relative error of edge query.}
+        \label{edge}
+\end{figure*}
+
+\begin{figure*}
+	\centering
+	\includegraphics[width=0.95\linewidth]{GeminiSketch for ICDE/figures/accuracy/nodequery/Figure_English_Combined_4x1.pdf}
+	\caption{Average relative error of vertex query.}
+        \label{node}
+\end{figure*}
+
+\begin{figure*}
+	\centering
+	\includegraphics[width=0.95\linewidth]{GeminiSketch for ICDE/figures/accuracy/subgraphquery/Figure_English_Combined_4x1.pdf}
+	\caption{Average relative error of subgraph query.}
+        \label{sub}
+\end{figure*}
+
+
+\textbf{Accuracy on edge query}: 
+Figure \ref{edge} illustrates the ARE of temporal edge queries of graph sketches. GeminiSketch achieves the smallest ARE compared to others. For example, on Stackoverflow, GeminiSketch has 3.59, 6.52, 10.99, 11.51, 12.92, 36.08, 37.12 times lower ARE than Horae, Auxo, HIGGS, ITeM, GSS, TCM, SBG. Although Horae is comparable to GeminiSketch on Wiki, it requires re-initialization in each window, leading to additional time consumption. 
+
+\textbf{Accuracy on vertex query}: Figure \ref{node} presents the ARE of temporal vertex queries in four datasets. GeminiSketch achieves an average of 11.93 times lower ARE than others. Horae has a similar performance to GeminiSketch on some datasets since they both consider temporal information. However, on Stackoverflow, GeminiSketch performs well since Stackoverflow has the longest time span among all datasets. 
+
+
+\textbf{Accuracy on subgraph query}: Figure \ref{sub} provides that the ARE of GeminiSketch demonstrates more significant advantages than other methods, where it maintains a small ARE below $0.1$. The reason is that performing subgraph queries needs to consider the complex relationships and temporal information between multiple edges, which requires an accurate capture of the structure and topology of the subgraph. GeminiSketch constructs a virtual bucket queue to implicitly store temporal information in a complete and ordered manner, giving it a greater advantage in subgraph query. 
+
+\begin{figure*}
+	\centering
+	\includegraphics[width=0.95\linewidth]{GeminiSketch for ICDE/figures/accuracy/reachquery/Figure_English_Combined_4x1.pdf}
+	\caption{Average precision of reachability query.}
+        \label{reach}
+\end{figure*}
+
+\textbf{Accuracy on reachability query}: Figure \ref{reach} displays the average precision of path reachability queries. The presence of a single incorrect edge on a path indicates that the final result is wrong. For the same reasons as the subgraph query outlined previously, GeminiSketch can achieve relatively good results. 
+
+
+\begin{figure*}
+	\centering
+	\includegraphics[width=0.95\linewidth]{GeminiSketch for ICDE/figures/efficiency/query time/Figure_1中文_with_sbg_data_reordered.pdf}
+	\caption{Average query time of graph sketches.}
+        \label{querytime1}
+\end{figure*}
+
+\begin{figure*}
+	\centering
+	\includegraphics[width=0.95\linewidth]{GeminiSketch for ICDE/figures/efficiency/query time/Figure_1中文_modified.pdf}
+	\caption{Average query time of temporal graph representation methods.}
+        \label{querytime2}
+\end{figure*}
+
+
+
+\subsection{Evaluations on Efficiency}
+
+\textbf{Query time}: 
+Figure \ref{querytime1} and Figure \ref{querytime2} demonstrates that GeminiSketch has a significant advantage in query efficiency compared to both graph sketches and temporal graph representation methods, especially in subgraph and reachability queries. Compared to other methods, GeminiSketch uses two independent matrices to summarize edges that have same vertexes but different timestamps for a given time interval respectively, achieving fast temporal graph queries. 
+
+
+\textbf{Delay time}: 
+In our experiments, we should initialize each method in every new window since they do not support sliding analysis, which causes additional time consumption. Therefore, we define the initialization time as the delay time to show the insertion efficiency. As shown in Table \ref{delay}, GeminiSketch achieves zero delay time on all datasets since it efficiently eliminates expired edges without requiring structure re-initialization, demonstrating superior temporal efficiency and enabling real-time queries.
+
+
+
+\begin{table}[t]
+	\centering
+	\caption{Delay time comparison as window moves (ms).}
+	\begin{tabular}{ccccc}%
+		\toprule
+		\textbf{Method}& \textbf{SO}& \textbf{Wiki} &\textbf{Reddit} &\textbf{SU}  \\
+		\midrule
+GeminiSketch    & \textbf{0.00}  & \textbf{0.00}  & \textbf{0.00}  &\textbf{0.00}     \\
+TCM+time        & 1032.12   & 1054.27    & 1034.54    & 973.54    \\
+GSS+time        & 321.21 & 287.22 & 223.13 & 253.28     \\
+SGB+time        & 943.52   & 1001.4    & 976.21    & 989.45    \\
+Auxo+time         & 87.21   & 71.24    & 91.59    & 97.31    \\
+Horae           & 123.81   & 135.76    & 167.53    & 153.27    \\
+ITeM        & 267.31   & 211.43    & 192.73    &  231.42   \\
+HIGGS       & 79.03   & 63.53    & 53.21   & 78.95    \\
+WBIndex+time    & 432.21   & 446.17    & 463.44    & 397.64    \\
+EdgeLog         & 34.32  & 48.56    & 43.73    & 36.21    \\
+Evelog          & 45.21   & 47.24    & 42.56    & 39.16    \\
+Smo-index       & 26.37   & 23.45    & 19.23    & 28.24    \\
+		\midrule
+		\multicolumn{5}{l}{SO: Stackoverflow; SU: Super User.} \\
+		\bottomrule
+	\end{tabular}
+	\label{delay}
+\end{table}
+
+
+\begin{figure}
+	\centering
+	\includegraphics[width=0.75\linewidth]{GeminiSketch for ICDE/figures/efficiency/throught/fig13_new_en.pdf}
+	\caption{Throughput of graph sketches.}
+        \label{throughputsketch}
+\end{figure}
+
+\begin{figure}
+	\centering
+	\includegraphics[width=0.75\linewidth]{GeminiSketch for ICDE/figures/efficiency/throught/fig13_en.pdf}
+	\caption{Throughput of temporal graph representation methods.}
+        \label{thoughputindex}
+\end{figure}
+
+
+
+
+
+\textbf{Throughput}: As shown in Figure \ref{throughputsketch}, GeminiSketch demonstrates significant advantages in the insertion process compared to other graph sketches, while Figure \ref{thoughputindex} also shows a comparable time performance to temporal graph representation methods. The efficiency comes from the enhanced ability of GeminiSketch to effectively mitigate hash collisions through its switch mechanism.
+
+
+\subsection{Evaluations on Neo4j Database}
+We further compare GeminiSketch against Neo4j\cite{neo4j}, a widely adopted real-world graph database. As illustrated in Figure \ref{neo}, GeminiSketch consistently outperforms the original Neo4j in average query times, demonstrating at least a 4.32 times speedup. This performance gap widens with increasing data volumes. For example, for 1300K data size, GeminiSketch achieves an average query time of 6.52 milliseconds, which makes it 15.38 times faster than Neo4j. The insertion of GeminiSketch is averaged 5.564 milliseconds, which is 10.03\% longer than the original Neo4j.
+
+
+\begin{figure}
+	\centering
+        \subfigure[Update time]{
+	\includegraphics[width=0.65\linewidth]{GeminiSketch for ICDE/figures/neo4j/Figure_2.pdf}}
+	\subfigure[Edge query time]{
+	\includegraphics[width=0.65\linewidth]{GeminiSketch for ICDE/figures/neo4j/Figure_1.pdf}}
+	\caption{Results of efficiency of GeminiSketch and Neo4j.}
+	\label{neo}
+\end{figure}
+
+
+
+
+\section{Conclusions}
+We proposed GeminiSketch, a data structure for summarizing temporal graph streams by solving the problems of query efficiency and accuracy. GeminiSketch separately records temporal edges according to their arrival time and the distribution of vertex degree for the supporting fast temporal graph queries. A new \textit{Rolling-out} strategy is designed to identify expired edges in a directional way from large number of temporal edges rather than traversing all buckets, achieving rapid elimination of expired edges. We performed both theoretical analysis and a series of experimental tests. The experimental results show that GeminiSketch can achieve a query-friendly and fast summarization for temporal graph stream with accuracy and efficiency. Regarding future work, we will focus on the compression of temporal graph streams by adopting the idea of GeminiSketch. 
+
+\section*{Acknowledgment}
+We would like to thank the anonymous reviewers for their insightful comments. This work is supported by National Natural Science Foundation of China (No. 62302352, No. U23A20300), Qin Chuang Yuan Fund Program (No. QCYRCXM-2022-355), Key Research Project of Shaanxi Natural Science Foundation (No. 2023-JC-ZD-35), Concept Verification Funding of Hangzhou Institute of Technology of Xidian University (No. GNYZ2024XX007), China 111 Project (No. B16037). 
+
+\newpage
+
+\bibliography{ref}
+
+
+
+
+\end{document}
+
